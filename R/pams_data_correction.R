@@ -21,10 +21,14 @@
 #'   ecosystem_main and the land/sea study_site_location codes)
 #' @param remove_upload_duplicates logical, apply correction 2 (remove the
 #'   articles uploaded twice in the sysrev projects)
+#' @param public_authorities_managers logical, apply correction 3 (add the
+#'   variable public_authorities_and_managers, specifying "Public
+#'   authorities, decision makers and managers" of participant_type)
 #' @return the corrected data frame
 pams_data_correction <- function(user_answers,
                                  land_sea_harmonization = TRUE,
-                                 remove_upload_duplicates = TRUE) {
+                                 remove_upload_duplicates = TRUE,
+                                 public_authorities_managers = TRUE) {
 
   if (land_sea_harmonization) {
     user_answers <- fix_land_sea_harmonization(user_answers)
@@ -32,6 +36,10 @@ pams_data_correction <- function(user_answers,
 
   if (remove_upload_duplicates) {
     user_answers <- fix_upload_duplicates(user_answers)
+  }
+
+  if (public_authorities_managers) {
+    user_answers <- fix_public_authorities_managers(user_answers)
   }
 
   user_answers
@@ -229,4 +237,142 @@ fix_upload_duplicates <- function(user_answers) {
   }
 
   user_answers
+}
+
+# 3. Separate public authorities from managers -----------------------------
+
+#' Create the participant-level variable public_authorities_and_managers,
+#' which specifies the participant_type value "Public authorities, decision
+#' makers and managers" (participant_type itself is left unchanged):
+#'  - "Public authorities", "Managers", or "Both" (public authorities and
+#'    managers), as reviewed manually per participant row (project / article /
+#'    user / case study / participant ids);
+#'  - "Unclear" when the generic value is coded and the coder could not tell
+#'    which of the two applies (reviewed as such, or not reviewed);
+#'  - NA when participant_type does not contain the generic value.
+#' Flagged with flag_public_authorities_managers()
+#' (scripts/flagging_coding_errors.R); values filled manually in the new_value
+#' column of outputs/section3_public_authorities_managers_review.csv. Reviewed
+#' rows not listed here: art_106604278 / user_196345 participants 0-2
+#' ("Education sector", no change) and art_106604133 / user_7648 participant 2
+#' ("Managers" for "Others"): the generic value is not coded, so NA.
+fix_public_authorities_managers <- function(user_answers) {
+
+  name <- 'public_authorities_managers'
+  generic <- 'Public authorities, decision makers and managers'
+
+  pa <- 'Public authorities'
+  man <- 'Managers'
+  both <- 'Both'
+  unclear <- 'Unclear'
+
+  corrections <- tibble::tribble(
+    ~project_id,   ~article_id,     ~user_id,     ~case_study_index,
+    ~participant_index, ~new_value,
+    'proj_316741', 'art_106591144', 'user_208324',  0,  0, unclear,
+    'proj_316778', 'art_106602076', 'user_196345',  0,  0, unclear,
+    'proj_316774', 'art_106591188', 'user_209050',  0,  0, man,
+    'proj_316774', 'art_106591188', 'user_209050',  0,  1, pa,
+    'proj_316774', 'art_106591188', 'user_209050',  0,  2, both,
+    'proj_316775', 'art_106591220', 'user_197698',  0,  0, both,
+    'proj_316776', 'art_106591240', 'user_209182',  0,  0, pa,
+    'proj_316777', 'art_108147602', 'user_202747',  0,  0, pa,
+    'proj_316778', 'art_106602061', 'user_196345',  0,  0, both,
+    'proj_316778', 'art_106602077', 'user_35899',   0,  0, man,
+    'proj_316778', 'art_108147614', 'user_35899',   0,  0, man,
+    'proj_316779', 'art_106602218', 'user_196345',  0,  0, man,
+    'proj_316779', 'art_106602218', 'user_196345',  0,  1, man,
+    'proj_316779', 'art_108147621', 'user_196345',  0,  0, man,
+    'proj_316779', 'art_108147621', 'user_196345',  1,  1, man,
+    'proj_316782', 'art_106604115', 'user_196345',  0,  0, pa,
+    'proj_316786', 'art_106604239', 'user_2706',    3,  3, man,
+    'proj_316786', 'art_106604242', 'user_2706',    0,  2, both,
+    'proj_316786', 'art_106604242', 'user_2706',    1,  3, both,
+    'proj_316790', 'art_106604330', 'user_204463',  0,  0, pa,
+    'proj_316790', 'art_106604344', 'user_204463',  0,  0, man,
+    'proj_316791', 'art_106604357', 'user_196345',  0,  0, man,
+    'proj_316792', 'art_106604392', 'user_209611',  0,  0, pa,
+    'proj_316792', 'art_106604392', 'user_209611',  0,  1, man,
+    'proj_316792', 'art_106604392', 'user_209611',  0,  2, man,
+    'proj_316792', 'art_106604392', 'user_209611',  0,  3, pa,
+    'proj_316793', 'art_106604413', 'user_209644',  0,  2, man,
+    'proj_316543', 'art_106591119', 'user_133645',  0,  0, both,
+    'proj_316543', 'art_106591123', 'user_133645',  0,  0, pa,
+    'proj_316543', 'art_106591126', 'user_133645',  0,  0, man,
+    'proj_316543', 'art_106591126', 'user_133645',  0,  2, man,
+    'proj_316543', 'art_106591130', 'user_133645',  0,  0, man,
+    'proj_316543', 'art_106591130', 'user_133645',  1,  1, man,
+    'proj_316543', 'art_106591133', 'user_133645',  0,  5, pa,
+    'proj_316543', 'art_106591133', 'user_133645',  1,  6, pa,
+    'proj_316543', 'art_106591133', 'user_133645',  2,  7, pa,
+    'proj_316543', 'art_106591133', 'user_133645',  3,  0, both,
+    'proj_316543', 'art_106591133', 'user_133645',  3,  1, both,
+    'proj_316543', 'art_108147558', 'user_133645',  0,  0, both,
+    'proj_316741', 'art_106591139', 'user_208324',  0,  1, man,
+    'proj_316741', 'art_106591141', 'user_196345',  2,  2, pa,
+    'proj_316741', 'art_106591142', 'user_208324',  0,  0, man,
+    'proj_316741', 'art_106591145', 'user_208324',  0,  0, pa,
+    'proj_316741', 'art_106591146', 'user_208324',  0,  0, man,
+    'proj_316741', 'art_106591149', 'user_208324',  0,  1, man,
+    'proj_316741', 'art_106591150', 'user_208324',  0,  1, pa,
+    'proj_316741', 'art_106591153', 'user_196345',  0,  1, pa,
+    'proj_316741', 'art_106591156', 'user_196345',  0,  0, man,
+    'proj_316741', 'art_106591156', 'user_196345',  1,  1, man,
+    'proj_316741', 'art_106591157', 'user_208324',  0,  1, man,
+    'proj_316741', 'art_106591161', 'user_208324',  0,  2, both,
+    'proj_316741', 'art_106591164', 'user_208324',  0,  1, pa,
+    'proj_316741', 'art_108147565', 'user_208324',  0,  2, both,
+    'proj_316774', 'art_106591193', 'user_209050',  0,  0, man,
+    'proj_316774', 'art_106591197', 'user_209050',  0,  0, man,
+    'proj_316774', 'art_106591198', 'user_209050',  0,  1, both,
+    'proj_316775', 'art_106591209', 'user_197698',  1,  1, pa,
+    'proj_316775', 'art_106591211', 'user_197698',  0,  2, man,
+    'proj_316775', 'art_106591213', 'user_197698',  0,  2, pa,
+    'proj_316775', 'art_108147586', 'user_197698',  0,  0, man,
+    'proj_316777', 'art_106591271', 'user_202747',  0,  0, man,
+    'proj_316777', 'art_106591293', 'user_202747',  0,  0, man,
+    'proj_316777', 'art_106591293', 'user_202747',  1,  1, pa,
+    'proj_316777', 'art_106591293', 'user_202747',  2,  2, pa,
+    'proj_316777', 'art_108147601', 'user_202747',  0,  0, pa,
+    'proj_316777', 'art_108147608', 'user_202747',  0,  0, man,
+    'proj_316778', 'art_106602060', 'user_35899',   0,  0, pa,
+    'proj_316778', 'art_106602061', 'user_196345',  1,  1, both,
+    'proj_316786', 'art_106604239', 'user_2706',    0,  1, man,
+    'proj_316786', 'art_106604239', 'user_2706',    1,  2, pa,
+    'proj_316786', 'art_106604239', 'user_2706',    2,  5, pa,
+    'proj_316786', 'art_106604239', 'user_2706',    4,  4, pa,
+    'proj_316786', 'art_106604239', 'user_2706',    5,  0, pa
+  )
+
+  has_generic <- grepl(generic, user_answers$participant_type, fixed = TRUE)
+  user_answers$public_authorities_and_managers <-
+    ifelse(has_generic, unclear, NA_character_)
+
+  for (i in seq_len(nrow(corrections))) {
+    corr <- corrections[i, ]
+    id <- paste(corr$project_id, corr$article_id, corr$user_id,
+                'case', corr$case_study_index,
+                'participant', corr$participant_index)
+    rows <- which(user_answers$project_id == corr$project_id &
+                    user_answers$article_id == corr$article_id &
+                    user_answers$user_id == corr$user_id &
+                    user_answers$case_study_index %in% corr$case_study_index &
+                    user_answers$participant_index %in% corr$participant_index)
+
+    if (length(rows) == 0) {
+      warning(name, ': participant not found, skipped (', id, ')',
+              call. = FALSE)
+      next
+    }
+    if (!all(has_generic[rows])) {
+      warning(name, ': "', generic, '" no longer coded, left NA (', id, ')',
+              call. = FALSE)
+      rows <- rows[has_generic[rows]]
+    }
+
+    user_answers$public_authorities_and_managers[rows] <- corr$new_value
+  }
+
+  dplyr::relocate(user_answers, public_authorities_and_managers,
+                  .after = other_participant_type)
 }

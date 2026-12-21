@@ -277,6 +277,49 @@ flag_public_authorities_managers <- function(user_answers) {
 }
 
 
+#' 3. Update the manually filled review table with the current flags
+#'
+#' Keeps the values filled manually (new_value, comment) of the rows still
+#' flagged, refreshes the coded values, suggestion, link and title from the
+#' current flags, drops the rows that are no longer flagged (e.g. coding
+#' modified or article excluded on sysrev) and appends the newly flagged rows
+#' with an empty new_value.
+#'
+#' @param review data frame read from
+#'   outputs/section3_public_authorities_managers_review.csv
+#' @param flagged output of flag_public_authorities_managers()
+#' @param flag_date date written in flagged_on for the new rows
+#' @return list with the updated review table (`review`) and the rows of the
+#'   old table that are no longer flagged (`dropped`)
+update_review_table <- function(review, flagged, flag_date = Sys.Date()) {
+
+  key <- c('project_id', 'article_id', 'user_id', 'case_study_index',
+           'participant_index')
+  if (!'flagged_on' %in% names(review)) review$flagged_on <- NA_character_
+
+  manual <- review |>
+    dplyr::select(dplyr::all_of(key), new_value, comment, flagged_on)
+
+  updated <- flagged |>
+    dplyr::left_join(manual, by = key) |>
+    dplyr::mutate(
+      is_new = is.na(flagged_on),
+      flagged_on = dplyr::coalesce(flagged_on, as.character(flag_date))
+    ) |>
+    # rows already reviewed first (in their original order), then new rows
+    dplyr::left_join(review |>
+                       dplyr::select(dplyr::all_of(key)) |>
+                       dplyr::mutate(old_order = dplyr::row_number()),
+                     by = key) |>
+    dplyr::arrange(is_new, old_order) |>
+    dplyr::select(dplyr::all_of(key), participant_type, other_participant_type,
+                  suggestion, new_value, comment, flagged_on, link, title)
+
+  list(review = updated,
+       dropped = dplyr::anti_join(review, flagged, by = key))
+}
+
+
 #' 3-4. List the individual values of an "other_*" free-text variable
 #'
 #' Splits the free-text variable on ";" and returns one row per individual

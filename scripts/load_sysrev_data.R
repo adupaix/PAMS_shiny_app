@@ -62,7 +62,8 @@ file.remove(list.files(data_dir, pattern = '-user_answers-cleaned\\.csv$',
 user_answers <- utils::read.csv(file.path(data_dir,
                                           paste0(Sys.Date(), '-user_answers.csv'))) |>
   pams_data_correction(land_sea_harmonization = TRUE,
-                       remove_upload_duplicates = TRUE)
+                       remove_upload_duplicates = TRUE,
+                       public_authorities_managers = TRUE)
 utils::write.csv(user_answers,
                  file = file.path(data_dir,
                                   paste0(Sys.Date(), '-user_answers-cleaned.csv')),
