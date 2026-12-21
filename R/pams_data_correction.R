@@ -6,9 +6,10 @@
 #'  the PAMS systematic map. Each correction is an independent sub-function,
 #'  switched on/off by the corresponding parameter of pams_data_correction().
 #'  Corrections are identified by project / article / user / case study ids
-#'  (never by line numbers) and are only applied if the current coded value
-#'  still matches the value that was flagged; otherwise a warning is raised
-#'  and the correction is skipped (e.g. the value was fixed on sysrev).
+#'  (never by line numbers). The value coded at flagging time is kept in the
+#'  old_* columns for documentation only: corrections are applied whatever the
+#'  current coded value. A warning is raised and the correction is skipped if
+#'  the case study is not found.
 #'  Flagging functions are in scripts/flagging_coding_errors.R
 #'#***************************************************************************
 
@@ -18,12 +19,19 @@
 #' @param user_answers data frame read from the *-user_answers.csv
 #' @param land_sea_harmonization logical, apply correction 1 (harmonize
 #'   ecosystem_main and the land/sea study_site_location codes)
+#' @param remove_upload_duplicates logical, apply correction 2 (remove the
+#'   articles uploaded twice in the sysrev projects)
 #' @return the corrected data frame
 pams_data_correction <- function(user_answers,
-                                 land_sea_harmonization = TRUE) {
+                                 land_sea_harmonization = TRUE,
+                                 remove_upload_duplicates = TRUE) {
 
   if (land_sea_harmonization) {
     user_answers <- fix_land_sea_harmonization(user_answers)
+  }
+
+  if (remove_upload_duplicates) {
+    user_answers <- fix_upload_duplicates(user_answers)
   }
 
   user_answers
@@ -178,4 +186,47 @@ fix_land_sea_harmonization <- function(user_answers) {
   )
 
   apply_case_study_corrections(user_answers, corrections, name)
+}
+
+# 2. Remove duplicates coming from upload errors ---------------------------
+
+#' Remove the articles uploaded twice in the sysrev projects. All the rows of
+#' the duplicated article are removed (whatever the coder), only if the kept
+#' (coded) version is present in the data; otherwise a warning is raised and
+#' the duplicate is kept, so that the article is never lost.
+#' Flagged with flag_duplicate_articles() (scripts/flagging_coding_errors.R)
+#' and validated on 2026-12-21. The total number of coded articles (included +
+#' excluded) should be 804 once the coding is finished.
+fix_upload_duplicates <- function(user_answers) {
+
+  name <- 'remove_upload_duplicates'
+
+  duplicates <- tibble::tribble(
+    ~project_id,   ~article_id,     ~kept_project_id, ~kept_article_id,
+    'proj_317500', 'art_106605455', 'proj_316775',    'art_106591201',
+    'proj_317500', 'art_106605423', 'proj_317500',    'art_108147771',
+    'proj_317500', 'art_106605424', 'proj_317500',    'art_108147772',
+    'proj_317500', 'art_106605436', 'proj_317500',    'art_108147774',
+    'proj_317500', 'art_106605427', 'proj_317500',    'art_108147773',
+    'proj_317500', 'art_106605438', 'proj_316777',    'art_108147600'
+  )
+
+  for (i in seq_len(nrow(duplicates))) {
+    dup <- duplicates[i, ]
+    is_dup <- user_answers$project_id == dup$project_id &
+      user_answers$article_id == dup$article_id
+    kept_present <- any(user_answers$project_id == dup$kept_project_id &
+                          user_answers$article_id == dup$kept_article_id)
+
+    if (!any(is_dup)) next # duplicate already absent (e.g. deleted on sysrev)
+    if (!kept_present) {
+      warning(name, ': kept version ', dup$kept_project_id, ' ',
+              dup$kept_article_id, ' not found, duplicate ', dup$project_id,
+              ' ', dup$article_id, ' not removed', call. = FALSE)
+      next
+    }
+    user_answers <- user_answers[!is_dup, ]
+  }
+
+  user_answers
 }

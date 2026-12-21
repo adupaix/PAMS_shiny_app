@@ -146,3 +146,175 @@ land_sea_validated_exceptions <- function() {
   ) |>
     dplyr::mutate(case_study_index = as.integer(case_study_index))
 }
+
+
+#' 2. Flag articles uploaded several times in the sysrev projects
+#'
+#' Groups the coded articles (included and excluded) that share the same
+#' Zotero key, DOI or normalized title (lower case, punctuation removed), and
+#' returns one row per article of each group, with its coding status and the
+#' sysrev link, to decide which version is kept and which one is removed.
+#'
+#' @param user_answers data frame read from the *-user_answers.csv
+#' @return one row per article x coder belonging to a group of duplicates;
+#'   dup_group identifies the group, matched_on gives the shared field(s)
+flag_duplicate_articles <- function(user_answers) {
+
+  articles <- user_answers |>
+    dplyr::distinct(project_id, article_id, user_id, include_code,
+                    exclude_note, zotero_key, DOI, title) |>
+    dplyr::mutate(
+      title_norm = stringr::str_squish(
+        gsub('[[:punct:]]', ' ', tolower(title))
+      ),
+      DOI = tolower(trimws(DOI))
+    )
+
+  # pairs of articles sharing a key
+  pairs_on <- function(key) {
+    a <- articles |>
+      dplyr::filter(!is.na(.data[[key]]), .data[[key]] != '') |>
+      dplyr::distinct(project_id, article_id, k = .data[[key]])
+    dplyr::inner_join(a, a, by = 'k', suffix = c('', '_dup'),
+                      relationship = 'many-to-many') |>
+      dplyr::filter(article_id != article_id_dup) |>
+      dplyr::mutate(matched_on = key) |>
+      dplyr::select(project_id, article_id, article_id_dup, matched_on)
+  }
+
+  pairs <- dplyr::bind_rows(pairs_on('zotero_key'), pairs_on('DOI'),
+                            pairs_on('title_norm'))
+  if (nrow(pairs) == 0) return(pairs)
+
+  # connected groups of duplicated articles (transitive closure)
+  ids <- sort(unique(c(pairs$article_id, pairs$article_id_dup)))
+  group <- stats::setNames(seq_along(ids), ids)
+  repeat {
+    new_group <- group
+    for (i in seq_len(nrow(pairs))) {
+      g <- min(new_group[pairs$article_id[i]],
+               new_group[pairs$article_id_dup[i]])
+      new_group[c(pairs$article_id[i], pairs$article_id_dup[i])] <- g
+    }
+    if (identical(new_group, group)) break
+    group <- new_group
+  }
+
+  matched <- pairs |>
+    dplyr::group_by(article_id) |>
+    dplyr::summarise(matched_on = paste(sort(unique(matched_on)),
+                                        collapse = ';'),
+                     .groups = 'drop')
+
+  articles |>
+    dplyr::filter(article_id %in% ids) |>
+    dplyr::mutate(dup_group = unname(group[article_id])) |>
+    dplyr::left_join(matched, by = 'article_id') |>
+    dplyr::mutate(dup_group = dplyr::dense_rank(dup_group),
+                  link = sysrev_article_link(project_id, article_id)) |>
+    dplyr::select(dup_group, project_id, article_id, user_id, include_code,
+                  exclude_note, matched_on, link, title) |>
+    dplyr::arrange(dup_group, project_id, article_id)
+}
+
+
+#' 3. Flag participants to split between "Public authorities" and "Managers"
+#'
+#' Flags the participant rows for which participant_type contains
+#' "Public authorities, decision makers and managers", or for which
+#' other_participant_type mentions public authorities or managers. The free
+#' text is searched for keywords indicating either category, and a suggested
+#' value is given ("Public authorities", "Managers", both, or NA when the free
+#' text gives no indication).
+#'
+#' @param user_answers data frame read from the *-user_answers.csv
+#' @return one row per flagged participant row, with the keyword-based
+#'   suggestion and the sysrev link
+flag_public_authorities_managers <- function(user_answers) {
+
+  pa_value <- 'Public authorities, decision makers and managers'
+  # keywords indicating public authorities (central or local)
+  # (perl regex, case-insensitive; "non-governmental" and "Regional Committee"
+  # of professionals are excluded)
+  pa_regex <- paste(c('authorit', 'elected', 'minist', 'municipal',
+                      'pr[ée]fecture', 'state representative',
+                      '(?<!non-)government', 'administration',
+                      'officials?\\b', '(?<!seaboard )council', 'agenc',
+                      '\\bcommunes?\\b', '\\bcit(y|ies)\\b',
+                      'r[ée]gional council', 'd[ée]partement',
+                      'decision.maker', 'state and public'),
+                    collapse = '|')
+  # keywords indicating managers (territorial or natural area managers)
+  man_regex <- paste(c('manag', 'gestionnaire', 'national park',
+                       'land planning', 'urban planning', 'protected area',
+                       '(?-i)\\bMPA\\b'),
+                     collapse = '|')
+
+  user_answers |>
+    dplyr::filter(as.logical(include_code) %in% TRUE) |>
+    dplyr::mutate(
+      other = dplyr::coalesce(other_participant_type, ''),
+      has_pa_value = grepl(pa_value, participant_type, fixed = TRUE),
+      other_pa = grepl(paste0('(?i)', pa_regex), other, perl = TRUE),
+      other_manager = grepl(paste0('(?i)', man_regex), other, perl = TRUE)
+    ) |>
+    dplyr::filter(has_pa_value | other_pa | other_manager) |>
+    dplyr::mutate(
+      suggestion = dplyr::case_when(
+        other_pa & other_manager ~ 'Public authorities; Managers',
+        other_pa ~ 'Public authorities',
+        other_manager ~ 'Managers',
+        TRUE ~ NA_character_
+      ),
+      link = sysrev_article_link(project_id, article_id)
+    ) |>
+    dplyr::select(project_id, article_id, user_id, case_study_index,
+                  participant_index, has_pa_value, participant_type,
+                  other_participant_type, suggestion, link, title) |>
+    dplyr::distinct() |>
+    dplyr::arrange(is.na(suggestion), project_id, article_id, user_id,
+                   case_study_index, participant_index)
+}
+
+
+#' 3-4. List the individual values of an "other_*" free-text variable
+#'
+#' Splits the free-text variable on ";" and returns one row per individual
+#' value x coded row (participant level), with the sysrev link. Used to review
+#' other_participant_type (section 3) and other_involvement_method (section 4)
+#' and to suggest new categories for the corresponding select-multiple variable.
+#'
+#' @param user_answers data frame read from the *-user_answers.csv
+#' @param var name of the select-multiple variable (e.g. "participant_type")
+#' @param other_var name of the free-text variable
+#'   (e.g. "other_participant_type")
+#' @return data frame with the ids, the coded `var`, the full `other_var`, the
+#'   individual `value`, `has_others` (TRUE if "Others" is selected in `var`,
+#'   FALSE if the free text is only a precision of another category, NA if the
+#'   free text is empty while "Others" is selected) and the sysrev link
+list_other_values <- function(user_answers, var, other_var) {
+
+  user_answers |>
+    dplyr::filter(as.logical(include_code) %in% TRUE) |>
+    dplyr::mutate(selected = .data[[var]],
+                  other_text = .data[[other_var]],
+                  has_others = grepl('\\bOthers\\b', selected)) |>
+    dplyr::filter(has_others |
+                    (!is.na(other_text) & trimws(other_text) != '')) |>
+    dplyr::select(project_id, article_id, user_id, case_study_index,
+                  participant_index, selected, other_text, has_others) |>
+    dplyr::distinct() |>
+    dplyr::mutate(value = other_text) |>
+    tidyr::separate_longer_delim(value, delim = ';') |>
+    dplyr::mutate(
+      value = stringr::str_squish(value),
+      value = dplyr::na_if(value, ''),
+      # free text filled although "Others" is selected: keep has_others TRUE;
+      # "Others" selected but no free text: has_others NA
+      has_others = dplyr::if_else(has_others & is.na(value), NA, has_others),
+      link = sysrev_article_link(project_id, article_id)
+    ) |>
+    dplyr::distinct() |>
+    dplyr::arrange(value, project_id, article_id, user_id, case_study_index,
+                   participant_index)
+}
