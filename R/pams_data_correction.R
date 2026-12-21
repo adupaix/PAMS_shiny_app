@@ -1,6 +1,6 @@
 #'#***************************************************************************
 #'@author : Amael DUPAIX
-#'@update : 2026-11-24
+#'@update : 2026-12-21
 #'#***************************************************************************
 #'@description: corrections applied to the user answers coded on sysrev for
 #'  the PAMS systematic map. Each correction is an independent sub-function,
@@ -79,7 +79,7 @@ apply_case_study_corrections <- function(user_answers, corrections,
 #' Harmonize ecosystem_main and study_site_location (land codes < 200, marine
 #' codes >= 200) and fix location code typos.
 #' Flagged with flag_land_sea_mismatch() (scripts/flagging_coding_errors.R)
-#' and validated case by case on 2026-11-24.
+#' and validated case by case (2026-11-24, 2026-11-25, 2026-12-21).
 fix_land_sea_harmonization <- function(user_answers) {
 
   name <- 'land_sea_harmonization'
@@ -129,6 +129,14 @@ fix_land_sea_harmonization <- function(user_answers) {
     'Coastal ocean',             NA,             '81;280',  '280',
     'proj_316793', 'art_106604416', 'user_209644', 1,
     'Coastal ocean',             NA,             '81;280',  '280',
+    # (validated 2026-11-25)
+    'proj_316776', 'art_106591238', 'user_196345', 0,
+    'Coastal ocean',             land_coastal,   '005;203', NA,
+    'proj_316786', 'art_106604229', 'user_2706',   0,
+    'Open-ocean',                NA,             '003',     '003;350',
+    # (validated 2026-12-21) missing location of an "Unclear" ecosystem
+    'proj_316543', 'art_106591130', 'user_133645', 0,
+    'Unclear',                   NA,             '',        '340',
     # B. marine codes coded for a land-only ecosystem
     'proj_316543', 'art_106591113', 'user_133645', 0,
     land,                        NA,             '280;81',  '81',
@@ -145,8 +153,8 @@ fix_land_sea_harmonization <- function(user_answers) {
     'proj_316793', 'art_108147766', 'user_209644', 0,
     land,                        NA,             '006;204', '006',
     # C. mixed ecosystem with only land or only marine codes
-    'proj_316776', 'art_106591247', 'user_209182', 0,
-    'Land (coastal); Coastal ocean', land,       '203',     '005',
+    # (art_106591247 / user_209182 removed 2026-12-21: article recoded as
+    # excluded by user_196345)
     'proj_316782', 'art_106604119', 'user_203407', 0,
     NA,                          NA,             '216',     '216;160',
     'proj_316782', 'art_106604133', 'user_7648',   0,
@@ -157,6 +165,13 @@ fix_land_sea_harmonization <- function(user_answers) {
     'Coastal ocean; Land (coastal)', 'Coastal ocean', NA,   NA,
     'proj_316790', 'art_106604329', 'user_204463', 0,
     NA,                          NA,             '204',     '216',
+    # (validated 2026-12-21)
+    'proj_316785', 'art_106604211', 'user_206938', 0,
+    'Land (coastal); Coastal ocean; Open-ocean', NA, '230', '30;230',
+    'proj_316785', 'art_106604212', 'user_206938', 0,
+    'Land (coastal); Coastal ocean', 'Coastal ocean', '204', NA,
+    'proj_316785', 'art_108147686', 'user_206938', 0,
+    'Land (coastal); Coastal ocean', 'Coastal ocean', '204', NA,
     # D. typos in the location codes
     'proj_316790', 'art_106604343', 'user_204463', 0,
     NA,                          NA,             '202;2023', '202;203'

@@ -54,8 +54,9 @@ if(reload_data ||
 
 # read formatted data, apply the coding corrections (R/pams_data_correction.R,
 # sourced explicitly as R/ is only auto-sourced by Shiny after global.R) and
-# save the cleaned data
-source('R/pams_data_correction.R')
+# save the cleaned data. Path built from data_dir (project root/data) so it
+# also resolves when sourced from qmd/ (Quarto's working directory)
+source(file.path(dirname(data_dir), 'R', 'pams_data_correction.R'))
 file.remove(list.files(data_dir, pattern = '-user_answers-cleaned\\.csv$',
                        full.names = TRUE))
 user_answers <- utils::read.csv(file.path(data_dir,

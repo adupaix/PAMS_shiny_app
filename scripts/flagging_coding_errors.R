@@ -1,6 +1,6 @@
 #'#***************************************************************************
 #'@author : Amael DUPAIX
-#'@update : 2026-11-24
+#'@update : 2026-12-21
 #'#***************************************************************************
 #'@description: functions used to flag coding errors in the user answers
 #'  exported from sysrev (PAMS systematic map). Each flagging function takes the
@@ -111,7 +111,7 @@ flag_land_sea_mismatch <- function(user_answers, location_codes,
 }
 
 
-#' Case studies validated (2026-11-24) as correct despite a land/sea mismatch,
+#' Case studies validated (2026-12-21) as correct despite a land/sea mismatch,
 #' with the values as they are after pams_data_correction(). Mostly marine
 #' socio-ecosystems for which on-land activities/institutions are also studied.
 land_sea_validated_exceptions <- function() {
@@ -135,7 +135,14 @@ land_sea_validated_exceptions <- function() {
     'proj_316786', 'art_106604239', 'user_2706',   4,
     'Land (coastal)',                 '216',
     'proj_316790', 'art_106604329', 'user_204463', 0,
-    'Land (coastal); Coastal ocean',  '216'
+    'Land (coastal); Coastal ocean',  '216',
+    # validated 2026-12-21: online annotation platform, participants in
+    # Bretagne, deep-sea imagery outside French waters
+    'proj_316786', 'art_106604229', 'user_2706',   0,
+    'Open-ocean',                     '003;350',
+    # validated 2026-12-21: same pattern as art_106602200 (PERICLES)
+    'proj_316792', 'art_106604386', 'user_196345', 1,
+    'Coastal ocean',                  '003;201'
   ) |>
     dplyr::mutate(case_study_index = as.integer(case_study_index))
 }
