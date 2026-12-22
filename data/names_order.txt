@@ -24,6 +24,7 @@ activities_and_uses
 other_activities
 participant_nb_total
 participant_index
+case_study_id
 participant_type
 other_participant_type
 participant_nb

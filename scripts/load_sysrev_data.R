@@ -78,10 +78,20 @@ user_answers <- user_answers |>
   dplyr::mutate(include_code = as.logical(include_code))
 
 # get simplified df with per article information
-# keep one row per paper
+# keep one row per paper: article-level variables listed explicitly (not as a
+# column range) so that a case study / participant level column inserted in
+# the export does not duplicate the papers
+article_level_cols <- c(
+  'project_id', 'article_id', 'user_id', 'created_at', 'include_code',
+  'exclude_note', 'article_discipline', 'approach_definition',
+  'participant_definition', 'leader_authors', 'engagement_objectives',
+  'impact_evaluation', 'levers', 'challenges',
+  'title', names(articles_data)  # sysrev title and Zotero metadata
+)
 answers_per_paper <- user_answers |>
-  dplyr::select(project_id:challenges, title:Book.Author) |>
+  dplyr::select(dplyr::any_of(article_level_cols)) |>
   dplyr::distinct()
+stopifnot(!anyDuplicated(answers_per_paper[c('project_id', 'article_id')]))
 # calculate basic screening information
 excluded_papers <- answers_per_paper |>
   dplyr::filter(!include_code)

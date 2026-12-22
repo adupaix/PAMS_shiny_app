@@ -506,6 +506,10 @@ fix_case_study_linkage <- function(user_answers, data_dir) {
         for (v in intersect(case_vars, names(user_answers))) {
           user_answers[[v]][rows] <- template[[v]]
         }
+        if ('case_study_id' %in% names(user_answers)) {
+          user_answers$case_study_id[rows] <- cast_like(
+            r$new_case_study_id, user_answers$case_study_id)
+        }
         next
       }
 
@@ -522,6 +526,11 @@ fix_case_study_linkage <- function(user_answers, data_dir) {
       new_row$participant_index <- cast_like(r$participant_index,
                                              template$participant_index)
       for (v in part_vars) new_row[[v]] <- cast_like(p[[v]], template[[v]])
+      # raw case_study_id is the erroneous link: set the corrected one
+      if ('case_study_id' %in% names(new_row)) {
+        new_row$case_study_id <- cast_like(r$new_case_study_id,
+                                           template$case_study_id)
+      }
 
       # placeholder row of a case study without participant is replaced
       placeholder <- target & is.na(user_answers$participant_index)
