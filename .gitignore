@@ -52,6 +52,7 @@ rsconnect/
 data/proj*
 data/*-user_answers.csv
 data/*-user_answers-cleaned.csv
+data/Data*
 
 # ignore agents
 .github/agents/*
