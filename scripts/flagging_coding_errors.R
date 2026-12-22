@@ -222,14 +222,15 @@ flag_duplicate_articles <- function(user_answers) {
 }
 
 
-#' 3. Flag participants to split between "Public authorities" and "Managers"
+#' 5. Flag participants to split between "Public authorities" and "Managers"
 #'
 #' Flags the participant rows for which participant_type contains
-#' "Public authorities, decision makers and managers", or for which
-#' other_participant_type mentions public authorities or managers. The free
-#' text is searched for keywords indicating either category, and a suggested
-#' value is given ("Public authorities", "Managers", both, or NA when the free
-#' text gives no indication).
+#' "Public authorities, decision makers and managers" (only these rows: rows
+#' coded "Others" with public authorities / managers in other_participant_type
+#' are classified with the other_participant_type categories). The free text
+#' of other_participant_type is searched for keywords indicating either
+#' category, and a suggested value is given ("Public authorities", "Managers",
+#' both, or NA when the free text gives no indication).
 #'
 #' @param user_answers data frame read from the *-user_answers.csv
 #' @return one row per flagged participant row, with the keyword-based
@@ -262,7 +263,7 @@ flag_public_authorities_managers <- function(user_answers) {
       other_pa = grepl(paste0('(?i)', pa_regex), other, perl = TRUE),
       other_manager = grepl(paste0('(?i)', man_regex), other, perl = TRUE)
     ) |>
-    dplyr::filter(has_pa_value | other_pa | other_manager) |>
+    dplyr::filter(has_pa_value) |>
     dplyr::mutate(
       suggestion = dplyr::case_when(
         other_pa & other_manager ~ 'Public authorities; Managers',
@@ -281,7 +282,7 @@ flag_public_authorities_managers <- function(user_answers) {
 }
 
 
-#' 3. Update the manually filled review table with the current flags
+#' 5. Update the manually filled review table with the current flags
 #'
 #' Keeps the values filled manually (new_value, comment) of the rows still
 #' flagged, refreshes the coded values, suggestion, link and title from the
@@ -324,11 +325,11 @@ update_review_table <- function(review, flagged, flag_date = Sys.Date()) {
 }
 
 
-#' 3-4. List the individual values of an "other_*" free-text variable
+#' 6-7. List the individual values of an "other_*" free-text variable
 #'
 #' Splits the free-text variable on ";" and returns one row per individual
 #' value x coded row (participant level), with the sysrev link. Used to review
-#' other_participant_type (section 3) and other_involvement_method (section 4)
+#' other_participant_type (section 6) and other_involvement_method (section 7)
 #' and to suggest new categories for the corresponding select-multiple variable.
 #'
 #' @param user_answers data frame read from the *-user_answers.csv

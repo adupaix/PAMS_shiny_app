@@ -562,7 +562,11 @@ fix_case_study_linkage <- function(user_answers, data_dir) {
 
 #' Create the participant-level variable public_authorities_and_managers,
 #' which specifies the participant_type value "Public authorities, decision
-#' makers and managers" (participant_type itself is left unchanged):
+#' makers and managers" (participant_type itself is left unchanged). Only the
+#' participant rows whose participant_type contains this value are
+#' considered: rows coded "Others" with public authorities / managers in
+#' other_participant_type are classified with the other_participant_type
+#' categories, not here:
 #'  - "Public authorities", "Managers", or "Both" (public authorities and
 #'    managers), as reviewed manually per participant row (project / article /
 #'    user / case study / participant ids);
@@ -571,10 +575,8 @@ fix_case_study_linkage <- function(user_answers, data_dir) {
 #'  - NA when participant_type does not contain the generic value.
 #' Flagged with flag_public_authorities_managers()
 #' (scripts/flagging_coding_errors.R); values filled manually in the new_value
-#' column of outputs/section3_public_authorities_managers_review.csv. Reviewed
-#' rows not listed here: art_106604278 / user_196345 participants 0-2
-#' ("Education sector", no change) and art_106604133 / user_7648 participant 2
-#' ("Managers" for "Others"): the generic value is not coded, so NA.
+#' column of outputs/section3_public_authorities_managers_review.csv (updated
+#' 2026-12-22).
 fix_public_authorities_managers <- function(user_answers) {
 
   name <- 'public_authorities_managers'
@@ -660,7 +662,46 @@ fix_public_authorities_managers <- function(user_answers) {
     'proj_316786', 'art_106604239', 'user_2706',    1,  2, pa,
     'proj_316786', 'art_106604239', 'user_2706',    2,  5, pa,
     'proj_316786', 'art_106604239', 'user_2706',    4,  4, pa,
-    'proj_316786', 'art_106604239', 'user_2706',    5,  0, pa
+    'proj_316786', 'art_106604239', 'user_2706',    5,  0, pa,
+    # (validated 2026-12-22)
+    'proj_316780', 'art_106603020', 'user_12431',  0,  1, unclear,
+    'proj_316741', 'art_108147566', 'user_196345', 0,  0, both,
+    'proj_316741', 'art_108147566', 'user_196345', 0,  1, both,
+    'proj_316741', 'art_108147566', 'user_196345', 0,  2, both,
+    'proj_316774', 'art_106591190', 'user_196345', 0,  0, man,
+    'proj_316774', 'art_106591190', 'user_196345', 0,  1, man,
+    'proj_316775', 'art_106591201', 'user_196345', 0,  0, man,
+    'proj_316776', 'art_108147598', 'user_196345', 0,  2, man,
+    'proj_316776', 'art_108147598', 'user_196345', 0,  3, man,
+    'proj_316776', 'art_108147598', 'user_196345', 0, 10, both,
+    'proj_316778', 'art_108147614', 'user_35899',  0,  1, both,
+    'proj_316779', 'art_108147624', 'user_196345', 0,  0, man,
+    'proj_316779', 'art_108147624', 'user_196345', 0,  2, man,
+    'proj_316779', 'art_108147624', 'user_196345', 0,  6, man,
+    'proj_316779', 'art_108147624', 'user_196345', 0,  7, man,
+    'proj_316779', 'art_108147626', 'user_196345', 0,  0, pa,
+    'proj_316780', 'art_106603027', 'user_12431',  0,  0, man,
+    'proj_316780', 'art_106603027', 'user_12431',  0,  1, man,
+    'proj_316782', 'art_108147664', 'user_196345', 0,  0, man,
+    'proj_316782', 'art_108147664', 'user_196345', 0,  1, man,
+    'proj_316784', 'art_106604165', 'user_196345', 0,  1, man,
+    'proj_316784', 'art_106604169', 'user_196345', 0,  0, pa,
+    'proj_316789', 'art_106604323', 'user_196345', 0,  0, man,
+    'proj_316789', 'art_106604325', 'user_196345', 0,  0, pa,
+    'proj_316789', 'art_106604325', 'user_196345', 0,  1, man,
+    'proj_316789', 'art_106604325', 'user_196345', 0,  2, pa,
+    'proj_316792', 'art_106604379', 'user_196345', 0,  1, man,
+    'proj_316792', 'art_106604379', 'user_196345', 0,  3, man,
+    'proj_316792', 'art_106604380', 'user_196345', 0,  0, pa,
+    'proj_316792', 'art_106604380', 'user_196345', 0,  1, pa,
+    'proj_316792', 'art_106604380', 'user_196345', 0,  2, man,
+    'proj_316792', 'art_106604380', 'user_196345', 0,  6, man,
+    'proj_316792', 'art_106604386', 'user_196345', 0,  0, pa,
+    'proj_316792', 'art_106604386', 'user_196345', 0,  1, pa,
+    'proj_316792', 'art_106604388', 'user_196345', 0,  0, pa,
+    'proj_316792', 'art_108147745', 'user_196345', 0,  2, pa,
+    'proj_316792', 'art_108147745', 'user_196345', 0,  3, man,
+    'proj_316792', 'art_108147747', 'user_196345', 0,  2, both
   )
 
   has_generic <- grepl(generic, user_answers$participant_type, fixed = TRUE)
