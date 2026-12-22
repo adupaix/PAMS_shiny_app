@@ -1,6 +1,6 @@
 #'#***************************************************************************
 #'@author : Amael DUPAIX
-#'@update : 2026-12-21
+#'@update : 2026-12-22
 #'#***************************************************************************
 #'@description: functions used to flag coding errors in the user answers
 #'  exported from sysrev (PAMS systematic map). Each flagging function takes the
@@ -142,7 +142,11 @@ land_sea_validated_exceptions <- function() {
     'Open-ocean',                     '003;350',
     # validated 2026-12-21: same pattern as art_106602200 (PERICLES)
     'proj_316792', 'art_106604386', 'user_196345', 1,
-    'Coastal ocean',                  '003;201'
+    'Coastal ocean',                  '003;201',
+    # validated 2026-12-22: participants at the Museum-Aquarium of Nancy
+    # (land), data on marine species worldwide (FishBase)
+    'proj_316788', 'art_108147717', 'user_196345', 0,
+    'Coastal ocean; Open-ocean',      '000;350'
   ) |>
     dplyr::mutate(case_study_index = as.integer(case_study_index))
 }
