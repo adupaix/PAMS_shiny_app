@@ -1,6 +1,6 @@
 #'#***************************************************************************
 #'@author : Amael DUPAIX
-#'@update : 2026-12-21
+#'@update : 2026-12-22
 #'#***************************************************************************
 #'@description: corrections applied to the user answers coded on sysrev for
 #'  the PAMS systematic map. Each correction is an independent sub-function,
@@ -21,14 +21,29 @@
 #'   ecosystem_main and the land/sea study_site_location codes)
 #' @param remove_upload_duplicates logical, apply correction 2 (remove the
 #'   articles uploaded twice in the sysrev projects)
-#' @param public_authorities_managers logical, apply correction 3 (add the
+#' @param match_unmatched_articles logical, apply correction 3 (manually match
+#'   the sysrev articles not matched, or matched to several items, in the
+#'   Zotero export)
+#' @param case_study_linkage logical, apply correction 4 (correct the links
+#'   between participant entries and case studies)
+#' @param public_authorities_managers logical, apply correction 5 (add the
 #'   variable public_authorities_and_managers, specifying "Public
 #'   authorities, decision makers and managers" of participant_type)
+#' @param zotero_data Zotero export formatted with
+#'   SLRtools::zotero_format_data() (data/articles_data.rds), required by
+#'   match_unmatched_articles to fill the Zotero metadata
+#' @param data_dir directory containing the proj_* sysrev export folders,
+#'   required by case_study_linkage to rebuild the participants dropped by
+#'   SLRtools
 #' @return the corrected data frame
 pams_data_correction <- function(user_answers,
                                  land_sea_harmonization = TRUE,
                                  remove_upload_duplicates = TRUE,
-                                 public_authorities_managers = TRUE) {
+                                 match_unmatched_articles = TRUE,
+                                 case_study_linkage = TRUE,
+                                 public_authorities_managers = TRUE,
+                                 zotero_data = NULL,
+                                 data_dir = NULL) {
 
   if (land_sea_harmonization) {
     user_answers <- fix_land_sea_harmonization(user_answers)
@@ -36,6 +51,21 @@ pams_data_correction <- function(user_answers,
 
   if (remove_upload_duplicates) {
     user_answers <- fix_upload_duplicates(user_answers)
+  }
+
+  if (match_unmatched_articles) {
+    if (is.null(zotero_data)) {
+      stop('match_unmatched_articles = TRUE requires zotero_data',
+           call. = FALSE)
+    }
+    user_answers <- fix_unmatched_articles(user_answers, zotero_data)
+  }
+
+  if (case_study_linkage) {
+    if (is.null(data_dir)) {
+      stop('case_study_linkage = TRUE requires data_dir', call. = FALSE)
+    }
+    user_answers <- fix_case_study_linkage(user_answers, data_dir)
   }
 
   if (public_authorities_managers) {
@@ -88,6 +118,67 @@ apply_case_study_corrections <- function(user_answers, corrections,
   }
 
   user_answers
+}
+
+#' Read the raw "Case study" and "Participant type" group answers
+#'
+#' Reads the sysrev export (data_dir/proj_*/ parquet files) and returns the
+#' case study and participant entries, in long format, of the article / coder
+#' pairs kept in user_answers (after conflict resolution). For each pair the
+#' latest answer is used. The participant entries keep their raw
+#' case_study_id (1-indexed link to case_study_index + 1), which is dropped by
+#' SLRtools::sysrev_format_data().
+#'
+#' @param user_answers data frame read from the *-user_answers.csv
+#' @param data_dir directory containing the proj_* sysrev export folders
+#' @return list with `case_studies` (project_id, article_id, user_id,
+#'   case_study_index) and `participants` (project_id, article_id, user_id,
+#'   participant_index, case_study_id and the participant variables)
+read_raw_group_answers <- function(user_answers, data_dir) {
+
+  kept <- dplyr::distinct(user_answers, project_id, article_id, user_id)
+
+  read_project <- function(project_id) {
+    l <- SLRtools:::sysrev_read_parquet(project_id, data_dir)
+    if (is.null(l$user_answers)) return(NULL)
+    lab <- l$label
+    groups <- l$user_answers |>
+      dplyr::inner_join(dplyr::select(lab, label_id, short_label),
+                        by = 'label_id') |>
+      dplyr::filter(short_label %in% c('Case study', 'Participant type')) |>
+      dplyr::mutate(project_id = project_id) |>
+      dplyr::semi_join(kept, by = c('project_id', 'article_id', 'user_id')) |>
+      dplyr::group_by(article_id, user_id, short_label) |>
+      dplyr::slice_max(created_at, n = 1, with_ties = FALSE) |>
+      dplyr::ungroup()
+    # label ids -> short labels inside the json (longest ids first)
+    lab <- lab[order(-nchar(lab$label_id)), ]
+    for (i in seq_len(nrow(lab))) {
+      groups$answer <- gsub(lab$label_id[i], lab$short_label[i],
+                            groups$answer, fixed = TRUE)
+    }
+    groups |>
+      dplyr::mutate(parsed = purrr::map(answer, SLRtools::parse_group_json)) |>
+      dplyr::select(project_id, article_id, user_id, short_label, parsed)
+  }
+
+  groups <- dplyr::bind_rows(lapply(unique(kept$project_id), read_project))
+
+  case_studies <- groups |>
+    dplyr::filter(short_label == 'Case study') |>
+    dplyr::select(-short_label) |>
+    tidyr::unnest(parsed) |>
+    dplyr::transmute(project_id, article_id, user_id,
+                     case_study_index = as.integer(group_index))
+
+  participants <- groups |>
+    dplyr::filter(short_label == 'Participant type') |>
+    dplyr::select(-short_label) |>
+    tidyr::unnest(parsed) |>
+    dplyr::rename(participant_index = group_index) |>
+    dplyr::mutate(participant_index = as.integer(participant_index))
+
+  list(case_studies = case_studies, participants = participants)
 }
 
 # 1. Land/sea harmonization ------------------------------------------------
@@ -239,7 +330,235 @@ fix_upload_duplicates <- function(user_answers) {
   user_answers
 }
 
-# 3. Separate public authorities from managers -----------------------------
+# 3. Manually match unmatched articles -------------------------------------
+
+#' Match to their Zotero item the sysrev articles that the automatic title
+#' matching (SLRtools::sysrev_format_data) leaves unmatched, or matches to
+#' several Zotero items (rows duplicated, one per key).
+#' For each validated article / zotero_key pair:
+#'  - if rows of the article already carry the validated key, the rows of the
+#'    article carrying another key are removed (multiple matches);
+#'  - otherwise zotero_key and the Zotero metadata columns of all the rows of
+#'    the article are set from zotero_data.
+#' A warning is raised and the pair skipped if the article or the key is not
+#' found.
+#' Flagged with flag_unmatched_articles() (scripts/flagging_coding_errors.R),
+#' against the Zotero export of 2026-12-22 (261013-Coding_database.csv), and
+#' validated on 2026-12-22.
+#'
+#' @param zotero_data Zotero export formatted with
+#'   SLRtools::zotero_format_data()
+fix_unmatched_articles <- function(user_answers, zotero_data) {
+
+  name <- 'match_unmatched_articles'
+
+  matches <- tibble::tribble(
+    ~project_id,   ~article_id,     ~zotero_key,
+    # titles differing slightly from the Zotero title
+    'proj_316774', 'art_108147579', '5SVT4ZSA', # <i> tags, matched on DOI
+    'proj_316793', 'art_106604411', '6L6PCSTV', # bilingual title, DOI
+    'proj_316776', 'art_106591249', 'VFN9XJKJ', # bilingual title, DOI
+    'proj_316775', 'art_106591227', 'WETB4CQF', # <i> tags
+    'proj_316793', 'art_106604420', '7ENSUBYL', # "&" instead of "and"
+    # same title for the journal article and its preprint in Zotero
+    'proj_316783', 'art_106604140', '82JAQTUC', # journal article (2025)
+    'proj_317500', 'art_108147779', 'T5W3L9RE'  # preprint (2024)
+  )
+
+  meta_cols <- intersect(names(zotero_data), names(user_answers))
+
+  for (i in seq_len(nrow(matches))) {
+    m <- matches[i, ]
+    id <- paste(m$project_id, m$article_id, '->', m$zotero_key)
+    is_art <- user_answers$project_id == m$project_id &
+      user_answers$article_id == m$article_id
+
+    if (!any(is_art)) {
+      warning(name, ': article not found, skipped (', id, ')', call. = FALSE)
+      next
+    }
+
+    has_key <- is_art & user_answers$zotero_key %in% m$zotero_key
+    if (any(has_key)) {
+      # multiple matches: keep only the rows of the validated key
+      user_answers <- user_answers[!(is_art & !has_key), ]
+      next
+    }
+
+    zot <- zotero_data[zotero_data$zotero_key %in% m$zotero_key, ]
+    if (nrow(zot) != 1) {
+      warning(name, ': zotero_key not found in zotero_data, skipped (', id,
+              ')', call. = FALSE)
+      next
+    }
+
+    # several keys for an article not carrying the validated one: keep the
+    # rows of a single key before overwriting
+    keys <- unique(user_answers$zotero_key[is_art])
+    if (length(keys) > 1) {
+      user_answers <- user_answers[!(is_art &
+                                       !user_answers$zotero_key %in% keys[1]), ]
+      is_art <- user_answers$project_id == m$project_id &
+        user_answers$article_id == m$article_id
+    }
+    for (v in meta_cols) {
+      user_answers[[v]][is_art] <- zot[[v]]
+    }
+  }
+
+  user_answers
+}
+
+# 4. Correct case study linkage --------------------------------------------
+
+#' Case study linkage corrections validated on 2026-12-22 (flagged with
+#' flag_case_study_linkage(), scripts/flagging_coding_errors.R).
+#'  - relink: participant entries to link to the case study new_case_study_id
+#'    (1-indexed, as coded on sysrev: case_study_index = new_case_study_id - 1)
+#'  - remove_case_studies: empty case studies (all case study variables NA)
+#'    to remove
+#'  - pending: flagged articles left uncorrected, to be recoded on sysrev
+#'    (not used by the correction, documents the review)
+case_study_linkage_corrections <- function() {
+  list(
+    relink = tibble::tribble(
+      ~project_id,   ~article_id,     ~user_id,      ~participant_index,
+      ~old_case_study_id, ~new_case_study_id,
+      # one case study, participants coded with case_study_id 1, 2 and 3
+      'proj_316785', 'art_106604212', 'user_206938', 1, '2', 1,
+      'proj_316785', 'art_106604212', 'user_206938', 2, '3', 1
+    ),
+    remove_case_studies = tibble::tribble(
+      ~project_id,   ~article_id,     ~user_id,      ~case_study_index,
+      'proj_316741', 'art_106591163', 'user_208324', 1
+    ),
+    pending = tibble::tribble(
+      ~project_id,   ~article_id,     ~user_id,      ~status,
+      'proj_316776', 'art_106591254', 'user_209182',
+      'to be recoded on sysrev',
+      'proj_316741', 'art_106591152', 'user_208324',
+      'to be recoded on sysrev',
+      'proj_316782', 'art_108147664', 'user_203407',
+      'coding of user_196345 (no error) to be kept by SLRtools'
+    )
+  )
+}
+
+#' Correct the links between participant entries and case studies.
+#' Participant entries whose case_study_id matches no case study are dropped
+#' by SLRtools::sysrev_format_data(), so the relinked participants are rebuilt
+#' from the raw sysrev answers (data_dir/proj_*): the case study variables are
+#' copied from the target case study, the participant variables from the raw
+#' answer. A participant already present in the data is moved to the target
+#' case study. Empty case studies listed in remove_case_studies are removed
+#' only while all their case study variables are still NA.
+#' A warning is raised and the correction skipped if the article, case study
+#' or participant is not found.
+#'
+#' @param data_dir directory containing the proj_* sysrev export folders
+fix_case_study_linkage <- function(user_answers, data_dir) {
+
+  name <- 'case_study_linkage'
+  corr <- case_study_linkage_corrections()
+  ids <- c('project_id', 'article_id', 'user_id')
+  case_vars <- c('ecosystem_main', 'vulnerable_habitat', 'total_site_nb',
+                 'french_site_nb', 'study_site_location', 'program_name',
+                 'drivers_of_change', 'activities_and_uses',
+                 'other_activities', 'participant_nb_total')
+
+  cast_like <- function(x, template) {
+    if (is.logical(template)) return(as.logical(x))
+    if (is.integer(template)) return(as.integer(x))
+    if (is.numeric(template)) return(as.numeric(x))
+    as.character(x)
+  }
+
+  # relink participants
+  if (nrow(corr$relink) > 0) {
+    raw <- read_raw_group_answers(
+      dplyr::semi_join(user_answers, corr$relink, by = ids), data_dir
+    )$participants
+    part_vars <- setdiff(intersect(names(raw), names(user_answers)),
+                         c(ids, 'participant_index'))
+
+    for (i in seq_len(nrow(corr$relink))) {
+      r <- corr$relink[i, ]
+      id <- paste(r$project_id, r$article_id, r$user_id,
+                  'participant', r$participant_index)
+      is_art <- user_answers$project_id == r$project_id &
+        user_answers$article_id == r$article_id &
+        user_answers$user_id == r$user_id
+      target <- is_art &
+        user_answers$case_study_index %in% (r$new_case_study_id - 1)
+      if (!any(target)) {
+        warning(name, ': target case study not found, skipped (', id, ')',
+                call. = FALSE)
+        next
+      }
+      template <- user_answers[which(target)[1], ]
+      is_part <- is_art &
+        user_answers$participant_index %in% r$participant_index
+
+      if (any(is_part)) {
+        # participant present: move it to the target case study
+        rows <- which(is_part)
+        user_answers$case_study_index[rows] <- template$case_study_index
+        for (v in intersect(case_vars, names(user_answers))) {
+          user_answers[[v]][rows] <- template[[v]]
+        }
+        next
+      }
+
+      p <- raw[raw$project_id == r$project_id &
+                 raw$article_id == r$article_id &
+                 raw$user_id == r$user_id &
+                 raw$participant_index == r$participant_index, ]
+      if (nrow(p) != 1) {
+        warning(name, ': participant not found in the sysrev export, ',
+                'skipped (', id, ')', call. = FALSE)
+        next
+      }
+      new_row <- template
+      new_row$participant_index <- cast_like(r$participant_index,
+                                             template$participant_index)
+      for (v in part_vars) new_row[[v]] <- cast_like(p[[v]], template[[v]])
+
+      # placeholder row of a case study without participant is replaced
+      placeholder <- target & is.na(user_answers$participant_index)
+      user_answers <- rbind(user_answers[!placeholder, ], new_row)
+    }
+  }
+
+  # remove empty case studies
+  for (i in seq_len(nrow(corr$remove_case_studies))) {
+    r <- corr$remove_case_studies[i, ]
+    id <- paste(r$project_id, r$article_id, r$user_id,
+                'case', r$case_study_index)
+    rows <- user_answers$project_id == r$project_id &
+      user_answers$article_id == r$article_id &
+      user_answers$user_id == r$user_id &
+      user_answers$case_study_index %in% r$case_study_index
+    if (!any(rows)) {
+      warning(name, ': case study not found, skipped (', id, ')',
+              call. = FALSE)
+      next
+    }
+    vals <- unlist(user_answers[rows, intersect(case_vars,
+                                                names(user_answers))])
+    if (!all(is.na(vals) | vals == '')) {
+      warning(name, ': case study no longer empty, not removed (', id, ')',
+              call. = FALSE)
+      next
+    }
+    user_answers <- user_answers[!rows, ]
+  }
+
+  user_answers |>
+    dplyr::arrange(project_id, article_id, user_id, case_study_index,
+                   participant_index)
+}
+
+# 5. Separate public authorities from managers -----------------------------
 
 #' Create the participant-level variable public_authorities_and_managers,
 #' which specifies the participant_type value "Public authorities, decision

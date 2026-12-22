@@ -7,6 +7,12 @@
 #'
 #'#***************************************************************************
 
+# Zotero export of the coding database (read.csv of the Zotero csv export),
+# used to match the sysrev articles and in the corrections
+articles_data <- SLRtools::zotero_format_data(
+  readRDS(file.path(data_dir, 'articles_data.rds'))
+)
+
 if(reload_data ||
    !file.exists(file.path(data_dir,
                           paste0(Sys.Date(), '-user_answers.csv')))){
@@ -17,10 +23,6 @@ if(reload_data ||
   project_ids <- as.numeric(
     readLines(file.path(data_dir, 'sysrev_projects.txt'))
   )
-  articles_data <- SLRtools::zotero_format_data(
-    readRDS(file.path(data_dir, 'articles_data.rds'))
-  )
-  
   for (i in 1:length(project_ids)){
     project <- project_ids[i] ; project_id <- paste0("proj_", project)
     
@@ -63,7 +65,11 @@ user_answers <- utils::read.csv(file.path(data_dir,
                                           paste0(Sys.Date(), '-user_answers.csv'))) |>
   pams_data_correction(land_sea_harmonization = TRUE,
                        remove_upload_duplicates = TRUE,
-                       public_authorities_managers = TRUE)
+                       match_unmatched_articles = TRUE,
+                       case_study_linkage = TRUE,
+                       public_authorities_managers = TRUE,
+                       zotero_data = articles_data,
+                       data_dir = data_dir)
 utils::write.csv(user_answers,
                  file = file.path(data_dir,
                                   paste0(Sys.Date(), '-user_answers-cleaned.csv')),

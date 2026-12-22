@@ -365,3 +365,244 @@ list_other_values <- function(user_answers, var, other_var) {
     dplyr::arrange(value, project_id, article_id, user_id, case_study_index,
                    participant_index)
 }
+
+
+#' 3. Flag the sysrev articles not matched to the Zotero export
+#'
+#' The articles exported from sysrev are matched to the Zotero export
+#' (data/articles_data.rds) on their normalized title (SLRtools). This function
+#' lists the coded articles left unmatched (zotero_key NA) and suggests, for
+#' each, the best Zotero candidate, using the sysrev metadata (CSL field of
+#' data/proj_*/articles.parquet):
+#'  - "DOI": same DOI (case-insensitive);
+#'  - "title": highest title similarity (1 - Jaro-Winkler distance on
+#'    normalized titles), also reported as title_similarity;
+#'  - author_year_match: same first author family name and publication year.
+#' The suggestion must be reviewed manually: the validated matches are coded in
+#' fix_unmatched_articles() (R/pams_data_correction.R).
+#'
+#' @param user_answers data frame read from the *-user_answers.csv
+#' @param zotero_data Zotero export formatted with SLRtools::zotero_format_data()
+#' @param data_dir directory containing the proj_* sysrev export folders
+#' @return one row per unmatched article, with the suggested zotero_key, the
+#'   matching criteria, the article(s) already matched to that key (if any)
+#'   and the sysrev link
+flag_unmatched_articles <- function(user_answers, zotero_data, data_dir) {
+
+  normalise_title <- function(x) {
+    x <- gsub('\\\\+(textless|textgreater|textbackslash|textampersand|textbar|textasciitilde|textquotedbl|textquoteleft|textquoteright|textendash|textemdash|textunderscore|textbraceleft|textbraceright|textdollar|textpercent)',
+              ' ', x)
+    trimws(gsub('[^a-z0-9]+', ' ',
+                tolower(iconv(x, to = 'ASCII//TRANSLIT'))))
+  }
+  first_family <- function(x) {
+    x <- sub('[;,].*$', '', x)
+    normalise_title(x)
+  }
+
+  unmatched <- user_answers |>
+    dplyr::filter(is.na(zotero_key) | zotero_key == '') |>
+    dplyr::group_by(project_id, article_id, title) |>
+    dplyr::summarise(include_code = paste(unique(include_code), collapse = ';'),
+                     user_id = paste(unique(user_id), collapse = ';'),
+                     .groups = 'drop')
+  if (nrow(unmatched) == 0) return(unmatched)
+
+  # sysrev metadata (CSL json) of the unmatched articles
+  read_csl <- function(project_id) {
+    a <- arrow::read_parquet(file.path(data_dir, project_id,
+                                       'articles.parquet'))
+    a <- a[a$id %in% unmatched$article_id, ]
+    if (nrow(a) == 0) return(NULL)
+    meta <- lapply(a$csl, function(x) {
+      j <- tryCatch(jsonlite::fromJSON(x), error = function(e) list())
+      year <- tryCatch(as.integer(unlist(j$issued$`date-parts`)[1]),
+                       error = function(e) NA_integer_)
+      fam <- if (is.data.frame(j$author) && 'family' %in% names(j$author))
+        j$author$family[1] else NA_character_
+      data.frame(sysrev_doi = if (is.null(j$DOI)) NA_character_ else j$DOI,
+                 sysrev_first_author = fam,
+                 sysrev_year = if (length(year)) year else NA_integer_)
+    })
+    cbind(data.frame(project_id = project_id, article_id = a$id),
+          dplyr::bind_rows(meta))
+  }
+  csl <- dplyr::bind_rows(lapply(unique(unmatched$project_id), read_csl))
+
+  zot <- zotero_data |>
+    dplyr::transmute(zotero_key, zotero_title = Title,
+                     zotero_doi = tolower(trimws(DOI)),
+                     zotero_author = first_family(Author),
+                     zotero_year = suppressWarnings(
+                       as.integer(Publication.Year)),
+                     title_key = normalise_title(Title))
+
+  # zotero keys already matched to another coded article
+  used <- user_answers |>
+    dplyr::filter(!is.na(zotero_key), zotero_key != '') |>
+    dplyr::distinct(zotero_key, project_id, article_id) |>
+    dplyr::group_by(zotero_key) |>
+    dplyr::summarise(key_already_matched_to = paste(project_id, article_id,
+                                                    collapse = ';'),
+                     .groups = 'drop')
+
+  best <- unmatched |>
+    dplyr::left_join(csl, by = c('project_id', 'article_id')) |>
+    dplyr::mutate(title_key = normalise_title(title),
+                  sysrev_doi = tolower(trimws(sysrev_doi)),
+                  author_key = first_family(sysrev_first_author))
+
+  sim <- 1 - stringdist::stringdistmatrix(best$title_key, zot$title_key,
+                                          method = 'jw', p = 0.1)
+  doi_hit <- outer(best$sysrev_doi, zot$zotero_doi, `==`)
+  doi_hit[is.na(doi_hit)] <- FALSE
+
+  pick <- vapply(seq_len(nrow(best)), function(i) {
+    if (any(doi_hit[i, ])) which(doi_hit[i, ])[1] else which.max(sim[i, ])
+  }, integer(1))
+
+  best |>
+    dplyr::bind_cols(zot[pick, ] |> dplyr::select(-title_key)) |>
+    dplyr::mutate(
+      title_similarity = round(sim[cbind(seq_along(pick), pick)], 3),
+      doi_match = doi_hit[cbind(seq_along(pick), pick)],
+      author_year_match = !is.na(author_key) & author_key != '' &
+        author_key == zotero_author & sysrev_year %in% zotero_year,
+      match_on = dplyr::case_when(doi_match ~ 'DOI',
+                                  TRUE ~ 'title'),
+      link = sysrev_article_link(project_id, article_id)
+    ) |>
+    dplyr::left_join(used, by = 'zotero_key') |>
+    dplyr::select(project_id, article_id, user_id, include_code, title,
+                  sysrev_doi, sysrev_first_author, sysrev_year,
+                  zotero_key, zotero_title, zotero_doi, zotero_author,
+                  zotero_year, match_on, title_similarity, author_year_match,
+                  key_already_matched_to, link) |>
+    dplyr::arrange(dplyr::desc(doi_match <- match_on == 'DOI'),
+                   dplyr::desc(title_similarity))
+}
+
+
+#' 4. Flag the case study linkage problems
+#'
+#' Participant entries are linked to case studies through case_study_id
+#' (1-indexed: case_study_id i -> case_study_index i - 1). Flag types:
+#'  - "orphan_participant": case_study_id matches no coded case study (the
+#'    participant is dropped from the user answers by SLRtools);
+#'  - "invalid_case_study_id": case_study_id empty or not an integer (also
+#'    dropped);
+#'  - "case_study_without_participant": no participant linked to the case
+#'    study.
+#' Not flagged (validated 2026-12-22): empty participant entries (all
+#' variables empty, dropped by SLRtools as expected) and case studies without
+#' participant with french_site_nb = 0 (international case studies, see the
+#' filter of international case studies).
+#' Flags are computed on the raw sysrev answers: the review_status column
+#' gives the flags already corrected in fix_case_study_linkage() or left
+#' pending (case_study_linkage_corrections()); NA = new flag to review.
+#' Requires R/pams_data_correction.R to be sourced (read_raw_group_answers(),
+#' case_study_linkage_corrections()).
+#'
+#' @param user_answers data frame read from the *-user_answers.csv
+#' @param data_dir directory containing the proj_* sysrev export folders
+#' @return one row per flagged participant entry / case study, with the
+#'   number of case studies, the case_study_id coded for all the participants
+#'   of the article, the review status and the sysrev link
+flag_case_study_linkage <- function(user_answers, data_dir) {
+
+  included <- dplyr::filter(user_answers, as.logical(include_code) %in% TRUE)
+  raw <- read_raw_group_answers(included, data_dir)
+  corr <- case_study_linkage_corrections()
+  part_vars <- setdiff(names(raw$participants),
+                       c('project_id', 'article_id', 'user_id',
+                         'participant_index', 'case_study_id'))
+  # empty participant entries are not flagged
+  raw$participants <- raw$participants[
+    rowSums(!is.na(raw$participants[part_vars]) &
+              raw$participants[part_vars] != '') > 0 |
+      !is.na(raw$participants$case_study_id), ]
+
+  n_cs <- raw$case_studies |>
+    dplyr::group_by(project_id, article_id, user_id) |>
+    dplyr::summarise(n_case_studies = dplyr::n(),
+                     case_study_indices = paste(sort(case_study_index),
+                                                collapse = ';'),
+                     .groups = 'drop')
+
+  part <- raw$participants |>
+    dplyr::mutate(
+      case_study_id = trimws(case_study_id),
+      link_index = suppressWarnings(as.integer(case_study_id)) - 1L,
+      invalid = is.na(case_study_id) | !grepl('^[0-9]+$', case_study_id)
+    ) |>
+    dplyr::left_join(n_cs, by = c('project_id', 'article_id', 'user_id')) |>
+    dplyr::group_by(project_id, article_id, user_id) |>
+    dplyr::mutate(all_case_study_ids = paste(case_study_id, collapse = ';')) |>
+    dplyr::ungroup()
+
+  cs_keys <- raw$case_studies |>
+    dplyr::mutate(linked = TRUE)
+
+  part_flags <- part |>
+    dplyr::left_join(cs_keys, by = c('project_id', 'article_id', 'user_id',
+                                     'link_index' = 'case_study_index')) |>
+    dplyr::mutate(flag = dplyr::case_when(
+      invalid ~ 'invalid_case_study_id',
+      is.na(linked) ~ 'orphan_participant',
+      TRUE ~ NA_character_)) |>
+    dplyr::filter(!is.na(flag)) |>
+    dplyr::transmute(flag, project_id, article_id, user_id,
+                     case_study_index = NA_integer_, participant_index,
+                     case_study_id, n_case_studies, all_case_study_ids,
+                     participant_type)
+
+  cs_flags <- raw$case_studies |>
+    dplyr::anti_join(dplyr::filter(part, !invalid),
+                     by = c('project_id', 'article_id', 'user_id',
+                            'case_study_index' = 'link_index')) |>
+    dplyr::left_join(dplyr::distinct(part, project_id, article_id, user_id,
+                                     all_case_study_ids),
+                     by = c('project_id', 'article_id', 'user_id')) |>
+    dplyr::left_join(n_cs, by = c('project_id', 'article_id', 'user_id')) |>
+    dplyr::transmute(flag = 'case_study_without_participant', project_id,
+                     article_id, user_id, case_study_index,
+                     participant_index = NA_integer_,
+                     case_study_id = NA_character_, n_case_studies,
+                     all_case_study_ids, participant_type = NA_character_)
+
+  # international case studies without participant are not flagged
+  international <- included |>
+    dplyr::filter(french_site_nb %in% 0) |>
+    dplyr::distinct(project_id, article_id, user_id, case_study_index) |>
+    dplyr::mutate(case_study_index = as.integer(case_study_index))
+  cs_flags <- dplyr::anti_join(cs_flags, international,
+                               by = c('project_id', 'article_id', 'user_id',
+                                      'case_study_index'))
+
+  status <- dplyr::bind_rows(
+    corr$relink |>
+      dplyr::transmute(project_id, article_id, user_id,
+                       participant_index = as.integer(participant_index),
+                       case_study_index = NA_integer_,
+                       status = 'corrected (relink)'),
+    corr$remove_case_studies |>
+      dplyr::transmute(project_id, article_id, user_id,
+                       participant_index = NA_integer_,
+                       case_study_index = as.integer(case_study_index),
+                       status = 'corrected (removed)')
+  )
+  titles <- dplyr::distinct(included, project_id, article_id, title)
+
+  dplyr::bind_rows(part_flags, cs_flags) |>
+    dplyr::left_join(status, by = c('project_id', 'article_id', 'user_id',
+                                    'participant_index',
+                                    'case_study_index')) |>
+    dplyr::left_join(dplyr::rename(corr$pending, pending = status),
+                     by = c('project_id', 'article_id', 'user_id')) |>
+    dplyr::mutate(review_status = dplyr::coalesce(status, pending)) |>
+    dplyr::select(-status, -pending) |>
+    dplyr::left_join(titles, by = c('project_id', 'article_id')) |>
+    dplyr::mutate(link = sysrev_article_link(project_id, article_id)) |>
+    dplyr::arrange(project_id, article_id, user_id, flag,
+                   participant_index, case_study_index)
+}
